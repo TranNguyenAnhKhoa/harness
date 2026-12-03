@@ -6,7 +6,6 @@ A finished stage is skipped on the next run unless its inputs changed (see stale
 """
 from __future__ import annotations
 
-import fcntl
 import logging
 import os
 import signal
@@ -19,7 +18,7 @@ from pathlib import Path
 
 from harness.pipeline.job import STAGE_IDS, Job, file_signature
 from harness.pipeline.stages import STAGE_FUNCS, NeedsInput, StageContext, StageError, TimingFailed
-from harness.utils import now_iso, read_json, write_json
+from harness.utils import file_lock, file_unlock, now_iso, read_json, write_json
 
 GATED = ("read", "write")
 
@@ -97,10 +96,8 @@ def run(job: Job, *, start: str | None = None, end: str | None = None, only: str
         if end:
             stages = stages[:stages.index(end) + 1]
     job.root.mkdir(parents=True, exist_ok=True)
-    lock_handle = open(job.root / ".run.lock", "a+")
-    try:
-        fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    lock_handle = open(job.root / ".run.lock", "a+b")
+    if not file_lock(lock_handle, blocking=False):
         lock_handle.close()
         raise RunLocked(f"Job {job.slug} is already running")
     (job.root / "runs").mkdir(exist_ok=True)
@@ -122,9 +119,13 @@ def run(job: Job, *, start: str | None = None, end: str | None = None, only: str
         raise KeyboardInterrupt
 
     if threading.current_thread() is threading.main_thread():
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        sigs = [signal.SIGTERM, signal.SIGINT]
+        if hasattr(signal, "SIGBREAK"):
+            sigs.append(signal.SIGBREAK)
+        for sig in sigs:
             previous[sig] = signal.signal(sig, on_signal)
-    record = {"id": run_id, "pid": os.getpid(), "pgid": os.getpgid(0), "status": "running", "started": now_iso(),
+    pgid = os.getpgid(0) if hasattr(os, "getpgid") else os.getpid()
+    record = {"id": run_id, "pid": os.getpid(), "pgid": pgid, "status": "running", "started": now_iso(),
               "stages": stages, "force": force, "log": f"runs/{run_id}.log", "stage": None, "finished": None}
     job.update_run(**record)
     write_json(job.root / "runs" / f"{run_id}.json", record)
@@ -246,7 +247,7 @@ def run(job: Job, *, start: str | None = None, end: str | None = None, only: str
         tee.handle.close()
         for sig, handler_before in previous.items():
             signal.signal(sig, handler_before)
-        fcntl.flock(lock_handle, fcntl.LOCK_UN)
+        file_unlock(lock_handle)
         lock_handle.close()
     return status
 
@@ -256,10 +257,8 @@ def is_running(job: Job) -> bool:
     path = job.root / ".run.lock"
     if not path.exists():
         return False
-    with open(path, "a+") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with open(path, "a+b") as handle:
+        if not file_lock(handle, blocking=False):
             return True
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        file_unlock(handle)
         return False

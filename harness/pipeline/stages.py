@@ -30,8 +30,8 @@ from harness.pipeline import review_check, timeline as tl
 from harness.pipeline.agents import run_agent
 from harness.pipeline.job import Job, file_signature
 from harness.schema import ReviewScript
-from harness.utils import (ffmpeg, format_seconds, now_iso, read_json, run_command, sha256_file, sha256_text,
-                           write_json)
+from harness.utils import (CLI_CMD, ffmpeg, format_seconds, now_iso, read_json, run_command, sha256_file,
+                           sha256_text, write_json)
 
 
 class StageError(RuntimeError):
@@ -184,7 +184,7 @@ ENGINE_READ = {
             "không dùng thời gian bên trong file proxy. Xem đủ mọi proxy trước khi ghi file.\n\n" + AGY_TOOLS),
     "claude": ("Bạn không nghe được âm thanh. Đọc lần lượt mọi sheet khung hình (mỗi ô ghi thời điểm nguồn) và mọi "
                "sheet phụ đề (thoại lấy từ phụ đề đọc được; transcript nếu có). Cần xem rõ một thời điểm thì chạy "
-               "`./run.sh frame {job} <giây> [<giây> ...]` rồi Read các file ảnh nó in ra. Không suy ra thoại "
+               f"`{CLI_CMD} frame {{job}} <giây> [<giây> ...]` rồi Read các file ảnh nó in ra. Không suy ra thoại "
                "khi không đọc được chữ: ghi là không rõ."),
 }
 ENGINE_READ["codex"] = ENGINE_READ["claude"]
@@ -222,7 +222,7 @@ def read(ctx: StageContext) -> dict:
         result = tl.check(job.timeline, request_id=request_id, duration=duration)
         if not result["ok"]:
             raise NeedsInput("Chờ timeline.md: dùng prompt 02_read/request.md với công cụ bạn chọn, rồi dán/tải "
-                             "kết quả trong dashboard (hoặc ./run.sh import " + job.slug + " timeline <file>)")
+                             f"kết quả trong dashboard (hoặc {CLI_CMD} import " + job.slug + " timeline <file>)")
         return _read_metrics(result, [])
 
     _backup(job.timeline)
@@ -292,7 +292,7 @@ def write(ctx: StageContext) -> dict:
                     "chỉnh shots cho khớp unit mới. Không thêm khoảng lặng.\n")
     self_check = f"\n{AGY_TOOLS}\n" if engine == "agy" else ""
     if engine == "claude":
-        self_check = (f"\nTự kiểm tra trước khi kết thúc: chạy `./run.sh check {job.slug}` (in lỗi, cảnh báo và ước tính "
+        self_check = (f"\nTự kiểm tra trước khi kết thúc: chạy `{CLI_CMD} check {job.slug}` (in lỗi, cảnh báo và ước tính "
                       "giây theo tốc độ đọc), sửa đến khi in OK và ước tính nằm trong ngân sách.\n")
     values = {
         "job": job.slug, "title": job.title, "output_file": job.review, "timeline": job.timeline,
@@ -310,7 +310,7 @@ def write(ctx: StageContext) -> dict:
         result = review_check.check(job.review, ctx.config, duration, scenes)
         if not result["ok"]:
             raise NeedsInput("Chờ review.json: dùng prompt 03_write/request.md, rồi dán/tải kết quả trong dashboard "
-                             f"(hoặc ./run.sh import {job.slug} review <file>)")
+                             f"(hoặc {CLI_CMD} import {job.slug} review <file>)")
         return _write_metrics(result, [])
 
     _backup(job.review)

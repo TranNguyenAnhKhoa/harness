@@ -1,4 +1,4 @@
-# Review Harness (Linux)
+# Review Harness (Linux & Windows)
 
 Biến một tập phim thành video review tiếng Việt có lời đọc. Agent xem phim và viết kịch bản, ZeroTTS đọc
 offline, FFmpeg cắt hình theo từng câu đọc. Dashboard trên trình duyệt cho xem từng bước, duyệt kết quả,
@@ -13,33 +13,42 @@ chạy và dừng.
 6 QC         kiểm tra thời lượng/codec, giải mã toàn bộ -> jobs/<job>/final_review.mp4
 ```
 
-Bản Windows cũ (`review_firm_china/`, `dashboard/`) giữ ở tag `windows-legacy` (`git checkout windows-legacy`).
+Bản Windows v1 cũ (`review_firm_china/`, `dashboard/`) giữ ở tag `windows-legacy` (`git checkout windows-legacy`).
 
 ## Cài đặt
 
-Cần: Linux x86_64 hoặc aarch64, Internet lúc cài, khoảng 3 GB đĩa cho phần mềm và model (thêm chỗ cho phim
-và file dựng), tài khoản Antigravity cho `agy`. Không cần sudo.
+Cần: **Linux** (x86_64 hoặc aarch64) hoặc **Windows 10/11** (64-bit), Internet lúc cài, khoảng 3 GB đĩa cho
+phần mềm và model (thêm chỗ cho phim và file dựng), tài khoản Antigravity cho `agy`. Không cần sudo/admin.
 
+### Linux
 ```bash
-git clone https://github.com/TranNguyenAnhKhoa/review_firm_harness.git
-cd review_firm_harness && ./setup.sh
+git clone https://github.com/TranNguyenAnhKhoa/harness.git
+cd harness && ./setup.sh
 ```
 
-Lần đầu mất khoảng 2-10 phút tuỳ mạng (bản thử trên máy có mạng nhanh: 115 s). `setup.sh` làm lần lượt:
+### Windows (CMD hoặc PowerShell)
+```bat
+git clone https://github.com/TranNguyenAnhKhoa/harness.git
+cd harness
+setup.bat
+```
 
-1. Tìm Python 3.10-3.13 và FFmpeg có libx264 + libass. Máy thiếu thì tạo môi trường riêng `.tools/conda`
-   (dùng mamba/conda có sẵn, không có thì tự tải micromamba).
+Lần đầu mất khoảng 2-10 phút tuỳ mạng (bản thử trên máy có mạng nhanh: 115 s). `setup.sh` / `setup.bat` làm lần lượt:
+
+1. Tìm Python 3.10-3.13 và FFmpeg có libx264 + libass + libmp3lame. Máy thiếu thì tự tải về thư mục riêng
+   `.tools\` / `.tools/` (micromamba/conda cho Python, và FFmpeg essentials trên Windows).
 2. Tạo `.venv`, cài gói theo `requirements.txt` (phiên bản ghim cứng).
 3. Tải model ZeroTTS (870 MB) vào `models/zerotts/ZeroTTS-c2bfbd67`. Sau đó đọc giọng offline.
-4. Tự kiểm tra, giống `./run.sh doctor`.
+4. Tự kiểm tra, giống `./run.sh doctor` (Linux) / `run.bat doctor` (Windows).
 5. Kiểm tra `agy` (Antigravity CLI) đã cài và đăng nhập chưa, bằng một lệnh rất ngắn.
-6. Bật dashboard chạy nền tại http://127.0.0.1:8790 (systemd --user, không có thì nohup) và mở trình duyệt
-   nếu máy có màn hình. Dashboard vẫn chạy khi đóng terminal hay logout.
+6. Bật dashboard chạy nền tại http://127.0.0.1:8790 (Linux: systemd --user / nohup; Windows: chạy ẩn + Scheduled Task)
+   và mở trình duyệt.
 
-Bước 5 báo agy chưa đăng nhập thì chạy `agy` một lần (đăng nhập trong cửa sổ đó), rồi chạy lại `./setup.sh`.
+Bước 5 báo agy chưa đăng nhập thì chạy `agy` một lần (đăng nhập trong cửa sổ đó), rồi chạy lại `./setup.sh` (hoặc `setup.bat`).
 
 Tuỳ chọn: `--port N` (đổi cổng), `--no-start` (không bật dashboard), `--no-model`, `--no-agent-check`,
-`--with-optional` (thêm edge-tts, faster-whisper), `--conda` (bỏ qua Python/FFmpeg của hệ thống).
+`--with-optional` (thêm edge-tts, faster-whisper), `--conda` (bỏ qua Python/FFmpeg của hệ thống). Trên PowerShell
+có thể dùng dạng `-NoModel`, `-Port N`, hoặc `--no-model`, `--port N` đều được.
 
 ## Dùng lần đầu
 
@@ -67,7 +76,7 @@ VS Code Remote-SSH tự chuyển cổng: mở tab Ports, thêm 8790.
 
 ## Dòng lệnh
 
-Mọi việc trên dashboard đều làm được bằng `./run.sh`:
+Mọi việc trên dashboard đều làm được bằng `./run.sh` (Linux) hoặc `run.bat` (Windows):
 
 ```bash
 ./run.sh new tap-01 /data/phim/tap01.mp4 --title "Tên phim - Tập 1" --voice baotrang
@@ -83,8 +92,8 @@ Mọi việc trên dashboard đều làm được bằng `./run.sh`:
 ./run.sh doctor                            # kiểm tra môi trường
 ```
 
-Dashboard chạy nền: `./service.sh status | logs | restart | stop | uninstall`. Chạy ở terminal thay vì nền:
-`./start.sh` (Ctrl+C để tắt).
+Dashboard chạy nền: `./service.sh status | logs | restart | stop | uninstall` (Windows: `service.bat`).
+Chạy ở terminal thay vì nền: `./start.sh` (Windows: `start.bat`, Ctrl+C để tắt).
 
 ## Dashboard
 

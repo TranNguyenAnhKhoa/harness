@@ -26,7 +26,7 @@ from pathlib import Path
 from harness import ROOT
 from harness.config import READ_ENGINES, VOICES, WRITE_ENGINES
 from harness.pipeline.job import STAGE_IDS, Job, list_jobs
-from harness.utils import format_seconds
+from harness.utils import CLI_CMD, format_seconds
 
 
 def _run_id(value: str) -> str:
@@ -38,7 +38,7 @@ def _run_id(value: str) -> str:
 def _job(slug: str) -> Job:
     job = Job(slug)
     if not job.exists():
-        raise SystemExit(f"Không có job {slug!r} (./run.sh status để xem danh sách)")
+        raise SystemExit(f"Không có job {slug!r} ({CLI_CMD} status để xem danh sách)")
     return job
 
 
@@ -51,7 +51,7 @@ def cmd_new(args) -> int:
     if args.write:
         overrides.setdefault("agents", {}).setdefault("write", {})["engine"] = args.write
     job = Job.create(args.job, args.video, title=args.title or "", overrides=overrides or None)
-    print(f"Đã tạo {job.root}\nTiếp: ./run.sh run {job.slug}")
+    print(f"Đã tạo {job.root}\nTiếp: {CLI_CMD} run {job.slug}")
     return 0
 
 
@@ -75,7 +75,7 @@ def cmd_status(args) -> int:
     if not args.job:
         jobs = list_jobs()
         if not jobs:
-            print("Chưa có job. Tạo: ./run.sh new <job> <video>")
+            print(f"Chưa có job. Tạo: {CLI_CMD} new <job> <video>")
         for job in jobs:
             state = job.state()
             marks = "".join({"done": "#", "running": ">", "waiting": "?", "failed": "x", "stopped": "!"}
@@ -97,7 +97,7 @@ def cmd_status(args) -> int:
 def cmd_gate(args, approved: bool) -> int:
     job = _job(args.job)
     job.set_gate(args.stage, approved, note=args.note or "", by="cli")
-    print(f"{args.stage}: {'đã duyệt' if approved else 'từ chối'}. Tiếp: ./run.sh run {job.slug}")
+    print(f"{args.stage}: {'đã duyệt' if approved else 'từ chối'}. Tiếp: {CLI_CMD} run {job.slug}")
     return 0
 
 
@@ -113,7 +113,7 @@ def cmd_import(args) -> int:
     stage = "read" if args.kind == "timeline" else "write"
     job.update_stage(stage, status="pending", message="Đã nhập file tay, chạy run để kiểm tra", needs_input=None)
     job.event("import", stage=stage, file=str(source))
-    print(f"Đã chép vào {target}. Tiếp: ./run.sh run {job.slug}")
+    print(f"Đã chép vào {target}. Tiếp: {CLI_CMD} run {job.slug}")
     return 0
 
 
@@ -176,7 +176,7 @@ def cmd_serve(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="./run.sh", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog=CLI_CMD, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("new")
     p.add_argument("job"), p.add_argument("video")

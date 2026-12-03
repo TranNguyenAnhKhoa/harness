@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 
 from harness.audio.mixer import build_mix_filter
-from harness.utils import ensure_parent, executable, run_command
+from harness.utils import ensure_parent, executable, ffmpeg_filter_path, run_command
 from harness.video.probe import probe_video, probe_audio
 from harness.video.clipper import match_duration
 
@@ -139,5 +139,4 @@ def concat_measured_segments(clips: list[Path], durations: list[float], output_p
 
 
 def _subtitle_filter(path: str) -> str:
-    value = Path(path).resolve().as_posix().replace("'", r"\\'").replace(":", r"\:")
-    return f"ass=filename='{value}'"
+    return f"ass=filename='{ffmpeg_filter_path(path)}'"

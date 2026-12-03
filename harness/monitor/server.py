@@ -105,13 +105,38 @@ def host_name(header: str) -> str:
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
 
 
+def _windows_drives() -> list[Path]:
+    import ctypes
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    drives = []
+    for i in range(26):
+        if mask & (1 << i):
+            letter = chr(65 + i)
+            drive = Path(f"{letter}:\\")
+            # Skip floppy/disconnected optical unless fixed/removable/network/ramdisk
+            if ctypes.windll.kernel32.GetDriveTypeW(str(drive)) in (2, 3, 4, 6):
+                drives.append(drive)
+    return drives
+
+
 def media_roots() -> list[Path]:
-    raw = os.environ.get("HARNESS_MEDIA_DIRS") or f"{ROOT / 'media'}:{Path.home() / 'Videos'}:{Path.home()}"
-    roots = []
-    for item in raw.split(":"):
-        path = Path(item).expanduser()
-        if path.is_dir():
-            roots.append(path.resolve())
+    raw = os.environ.get("HARNESS_MEDIA_DIRS")
+    if raw:
+        items = [Path(item).expanduser() for item in raw.split(os.pathsep) if item.strip()]
+    else:
+        items = [ROOT / "media", Path.home() / "Videos", Path.home()]
+        if os.name == "nt":
+            items += _windows_drives()
+    roots, seen = [], set()
+    for path in items:
+        try:
+            if path.is_dir():
+                resolved = path.resolve()
+                if resolved not in seen:
+                    seen.add(resolved)
+                    roots.append(resolved)
+        except OSError:
+            continue
     return roots
 
 
@@ -348,7 +373,7 @@ def make_handler(allowed_hosts: set[str]):
                     dirs.append(str(entry))
                 elif entry.suffix.lower() in VIDEO_EXTENSIONS:
                     videos.append({"path": str(entry), "name": entry.name, "size": entry.stat().st_size})
-            parent = str(path.parent) if any(path.parent == r or r in path.parent.parents for r in roots) else None
+            parent = str(path.parent) if path.parent != path and any(path.parent == r or r in path.parent.parents for r in roots) else None
             return {"dir": str(path), "parent": parent, "roots": [str(r) for r in roots], "dirs": dirs, "videos": videos}
 
         # ---- POST handlers ----

@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -21,7 +20,7 @@ from pathlib import Path
 
 from harness import ROOT, __version__
 from harness.config import load_config
-from harness.utils import now_iso, read_json, sha256_file, write_json
+from harness.utils import file_lock, file_unlock, now_iso, read_json, sha256_file, write_json
 
 JOBS_DIR = Path(os.environ.get("HARNESS_JOBS_DIR") or ROOT / "jobs").resolve()
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{1,63}")
@@ -133,14 +132,14 @@ class Job:
     def _locked_state(self):
         """Read-modify-write of state.json, safe across threads (dashboard) and processes (runner)."""
         self.root.mkdir(parents=True, exist_ok=True)
-        with _state_lock, open(self.root / ".state.lock", "a+") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+        with _state_lock, open(self.root / ".state.lock", "a+b") as handle:
+            file_lock(handle, blocking=True)
             try:
                 state = self.state()
                 yield state
                 write_json(self.state_path, state)
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                file_unlock(handle)
 
     def update_stage(self, stage: str, **fields) -> dict:
         if stage not in STAGE_IDS:

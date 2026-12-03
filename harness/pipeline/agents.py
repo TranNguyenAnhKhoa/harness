@@ -62,7 +62,10 @@ def build_command(engine: str, settings: dict, *, model: str = "", effort: str =
     conf = settings.get(engine, {})
     if engine == "claude":
         tools = list(conf.get("tools") or ["Read", "Write", "Edit", "Glob", "Grep"])
-        tools += ["Bash(./run.sh frame:*)", "Bash(./run.sh check:*)"]
+        if os.name == "nt":
+            tools += ["Bash(run.bat frame:*)", "Bash(run.bat check:*)"]
+        else:
+            tools += ["Bash(./run.sh frame:*)", "Bash(./run.sh check:*)"]
         argv = [executable(conf.get("bin", "claude")), "-p", "--output-format", "stream-json", "--verbose",
                 "--allowedTools", ",".join(tools), "--strict-mcp-config", "--setting-sources", "project,local",
                 "--add-dir", str(job_root)]
@@ -207,7 +210,7 @@ def run_agent(engine: str, prompt: str, *, settings: dict, model: str = "", effo
             result.error = str(error)
         finally:
             if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
+                proc.terminate()
                 try:
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:

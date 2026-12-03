@@ -1,11 +1,15 @@
-"""READ/WRITE result checks: timeline.md contract and review.json validation + estimate."""
+"""READ/WRITE result checks: timeline.md contract, review.json validation, and platform helpers."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from harness.config import load_config
+from harness.monitor import server
 from harness.pipeline import review_check, timeline
+from harness.utils import ffmpeg_filter_path, file_lock, file_unlock, pid_alive
 
 TIMELINE = """---
 request_id: "demo-123"
@@ -97,6 +101,42 @@ class ReviewCheckTests(unittest.TestCase):
             {"id": 2, "section": "assessment", "narration": "Nhận xét ngắn.", "source_start": 30, "source_end": 50}]}
         result = review_check.check(self.write(data), self.config, 100, [{"start": 0, "end": 6}, {"start": 6, "end": 100}])
         self.assertTrue(any("cắt cảnh" in w for w in result["warnings"]))
+
+
+class PlatformHelperTests(unittest.TestCase):
+    def test_file_lock_non_blocking_and_unlock(self):
+        path = Path(tempfile.mkdtemp()) / ".lock"
+        with open(path, "a+b") as h1, open(path, "a+b") as h2:
+            self.assertTrue(file_lock(h1, blocking=False))
+            self.assertFalse(file_lock(h2, blocking=False))
+            file_unlock(h1)
+            self.assertTrue(file_lock(h2, blocking=False))
+            file_unlock(h2)
+
+    def test_ffmpeg_filter_path_escapes_colons_and_quotes(self):
+        path = Path(tempfile.mkdtemp()) / "sub's:test.ass"
+        escaped = ffmpeg_filter_path(path)
+        self.assertIn(r"\:", escaped)
+        self.assertIn(r"\\'", escaped)
+        self.assertNotIn("\\" + os.sep, escaped)
+
+    def test_pid_alive_and_media_roots(self):
+        self.assertTrue(pid_alive(os.getpid()))
+        self.assertFalse(pid_alive(-1))
+        self.assertFalse(pid_alive(None))
+        d1 = Path(tempfile.mkdtemp())
+        d2 = Path(tempfile.mkdtemp())
+        with patch.dict(os.environ, {"HARNESS_MEDIA_DIRS": f"{d1}{os.pathsep}{d2}"}):
+            self.assertEqual(server.media_roots(), [d1.resolve(), d2.resolve()])
+
+    def test_executable_finds_windows_suffix_in_local_tools(self):
+        from harness import utils
+        root = Path(tempfile.mkdtemp())
+        tool = root / ".tools" / "ffmpeg" / "bin" / "ffmpeg.exe"
+        tool.parent.mkdir(parents=True)
+        tool.write_text("exe", encoding="utf-8")
+        with patch.object(utils, "ROOT", root), patch.object(utils, "_is_windows", return_value=True):
+            self.assertEqual(utils.executable("ffmpeg"), str(tool))
 
 
 if __name__ == "__main__":

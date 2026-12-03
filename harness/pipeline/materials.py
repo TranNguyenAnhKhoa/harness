@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from harness.utils import ffmpeg, format_seconds, read_json, run_command, sha256_text, write_json
+from harness.utils import ffmpeg, ffmpeg_filter_path, format_seconds, read_json, run_command, sha256_text, write_json
 
 LABEL_BAND = 24
 FONT = cv2.FONT_HERSHEY_SIMPLEX
@@ -55,8 +56,15 @@ def _clock(seconds: float) -> str:
 
 def _font() -> str | None:
     from harness import ROOT
-    for candidate in (ROOT / ".tools/conda/fonts/DejaVuSans.ttf", Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-                      Path("/usr/share/fonts/TTF/DejaVuSans.ttf")):
+    candidates = [
+        ROOT / ".tools/conda/fonts/DejaVuSans.ttf",
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
+    ]
+    if os.name == "nt":
+        win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        candidates += [win_fonts / name for name in ("arial.ttf", "segoeui.ttf", "tahoma.ttf")]
+    for candidate in candidates:
         if candidate.is_file():
             return str(candidate)
     return None
@@ -71,12 +79,13 @@ def build_proxies(job, duration: float, settings: dict, folder: Path, log=print)
     target = folder / "proxy"
     target.mkdir(parents=True, exist_ok=True)
     font = _font()
+    font_opt = f"fontfile='{ffmpeg_filter_path(font)}':" if font else ""
     chunks, start = [], 0.0
     while start < duration - 0.5:
         length = min(chunk, duration - start)
         name = f"part_{len(chunks) + 1:02d}.mp4"
         offset = f"{start:.3f}"
-        stamp = (f"drawtext={'fontfile=' + font + ':' if font else ''}"
+        stamp = (f"drawtext={font_opt}"
                  f"text='%{{pts\\:hms\\:{offset}}}  %{{eif\\:t+{offset}\\:d}}s':x=8:y=8:fontsize={max(14, height // 18)}:"
                  "fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=4")
         run_command([ffmpeg(), "-hide_banner", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{length:.3f}",

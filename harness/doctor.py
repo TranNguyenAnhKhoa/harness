@@ -6,7 +6,7 @@ import shutil
 import sys
 
 from harness import ROOT
-from harness.utils import project_path, run_command
+from harness.utils import SETUP_CMD, executable, project_path, run_command
 
 
 def _ffmpeg() -> tuple[bool, str]:
@@ -28,10 +28,10 @@ def _ffmpeg() -> tuple[bool, str]:
 def _model(config: dict) -> tuple[bool, str]:
     folder = project_path(config["tts"]["zerotts"]["model"])
     if not (folder / "config.json").is_file():
-        return False, f"chưa có model ZeroTTS tại {folder} (./setup.sh)"
+        return False, f"chưa có model ZeroTTS tại {folder} ({SETUP_CMD})"
     links = sum(1 for p in folder.rglob("*") if p.is_symlink())
     if links:
-        return False, f"{folder} chứa {links} symlink: onnxruntime sẽ từ chối, xoá thư mục rồi chạy ./setup.sh"
+        return False, f"{folder} chứa {links} symlink: onnxruntime sẽ từ chối, xoá thư mục rồi chạy {SETUP_CMD}"
     return True, str(folder.relative_to(ROOT) if ROOT in folder.parents else folder)
 
 
@@ -44,7 +44,7 @@ def report() -> list[tuple[str, bool, str]]:
             mod = importlib.import_module(module)
             rows.append((label, True, getattr(mod, "__version__", "ok")))
         except Exception as error:
-            rows.append((label, False, f"{error} (./setup.sh)"))
+            rows.append((label, False, f"{error} ({SETUP_CMD})"))
     rows.append(("FFmpeg", *_ffmpeg()))
     try:
         config = load_config()
@@ -53,7 +53,10 @@ def report() -> list[tuple[str, bool, str]]:
         config = None
         rows.append(("config/default.yaml", False, str(error)))
     for engine in ("claude", "agy", "codex"):
-        binary = shutil.which(engine)
+        try:
+            binary = executable(engine)
+        except FileNotFoundError:
+            binary = None
         used = bool(config) and engine in (config["agents"]["read"]["engine"], config["agents"]["write"]["engine"])
         label = f"CLI {engine}" if used else f"(tuỳ chọn) CLI {engine}"
         rows.append((label, bool(binary), binary or "không có trên PATH"))

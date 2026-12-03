@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -11,17 +12,33 @@ from unittest.mock import patch
 from harness.pipeline import agents
 
 
+def _write_cli(folder: Path, name: str, body: str) -> Path:
+    """Create a cross-platform test CLI executable (.bat + .py on Windows, shebang script on POSIX)."""
+    if os.name == "nt":
+        script = folder / f"{name}.py"
+        script.write_text(body, encoding="utf-8")
+        bat = folder / f"{name}.bat"
+        bat.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        return bat
+    exe = folder / name
+    exe.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    return exe
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.job = Path(tempfile.mkdtemp())
-        self.settings = {"claude": {"bin": "/bin/true", "tools": ["Read", "Write"]}, "agy": {"bin": "/bin/true"},
-                         "codex": {"bin": "/bin/true", "sandbox": "workspace-write"}}
+        self.settings = {"claude": {"bin": sys.executable, "tools": ["Read", "Write"]},
+                         "agy": {"bin": sys.executable},
+                         "codex": {"bin": sys.executable, "sandbox": "workspace-write"}}
 
     def test_claude_is_restricted_and_reads_stdin(self):
         argv, stdin = agents.build_command("claude", self.settings, model="sonnet", effort="high", job_root=self.job)
         self.assertTrue(stdin)
         tools = argv[argv.index("--allowedTools") + 1]
-        self.assertEqual(tools, "Read,Write,Bash(./run.sh frame:*),Bash(./run.sh check:*)")
+        cli = "run.bat" if os.name == "nt" else "./run.sh"
+        self.assertEqual(tools, f"Read,Write,Bash({cli} frame:*),Bash({cli} check:*)")
         self.assertIn("--strict-mcp-config", argv)
         self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
@@ -70,31 +87,29 @@ class StreamTests(unittest.TestCase):
 
     def test_fake_cli_streams_writes_file_and_reports_usage(self):
         folder = Path(tempfile.mkdtemp())
-        fake = folder / "fake_claude"
-        fake.write_text(textwrap.dedent("""\
-            #!/usr/bin/env python3
+        fake = _write_cli(folder, "fake_claude", textwrap.dedent("""\
             import json, os, sys
             prompt = sys.stdin.read()
-            open(os.environ["FAKE_OUT"], "w").write("got:" + prompt[:20])
+            open(os.environ["FAKE_OUT"], "w", encoding="utf-8").write("got:" + prompt[:20])
             print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": {"file_path": os.environ["FAKE_OUT"]}}]}}))
             print("not json noise")
             print(json.dumps({"type": "result", "subtype": "success", "result": "ok", "total_cost_usd": 0.01, "usage": {"input_tokens": 1, "output_tokens": 2}}))
-            """), encoding="utf-8")
-        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+            """))
         out = folder / "timeline.md"
         lines = []
         with patch.dict(os.environ, {"FAKE_OUT": str(out)}):
             result = agents.run_agent("claude", "hello prompt", settings={"claude": {"bin": str(fake)}},
                                       job_root=folder, log_path=folder / "agent.jsonl", echo=lines.append)
         self.assertEqual(result.exit_code, 0)
-        self.assertEqual(out.read_text(), "got:hello prompt")
+        self.assertEqual(out.read_text(encoding="utf-8"), "got:hello prompt")
         self.assertEqual(result.cost_usd, 0.01)
         self.assertTrue(any("[Write]" in l for l in lines))
-        self.assertIn("not json noise", (folder / "agent.jsonl").read_text())
+        self.assertIn("not json noise", (folder / "agent.jsonl").read_text(encoding="utf-8"))
 
     def test_nonzero_exit_is_an_error(self):
         folder = Path(tempfile.mkdtemp())
-        result = agents.run_agent("claude", "x", settings={"claude": {"bin": "/bin/false"}}, job_root=folder,
+        fail_cli = _write_cli(folder, "fail_cli", "import sys\nsys.exit(1)\n")
+        result = agents.run_agent("claude", "x", settings={"claude": {"bin": str(fail_cli)}}, job_root=folder,
                                   log_path=folder / "a.jsonl", echo=lambda _: None)
         self.assertNotEqual(result.exit_code, 0)
         self.assertTrue(result.error)

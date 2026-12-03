@@ -9,7 +9,7 @@ from harness import __version__
 from harness.config import VOICE_NAMES
 from harness.pipeline.job import STAGE_IDS, STAGES, Job, list_jobs
 from harness.pipeline.runner import is_running, stale
-from harness.utils import read_json
+from harness.utils import pid_alive, read_json
 
 TEXT = {".md", ".json", ".jsonl", ".txt", ".log", ".yaml", ".ass"}
 IMAGE = {".jpg", ".jpeg", ".png"}
@@ -161,10 +161,4 @@ def _timing(job: Job) -> dict | None:
 
 
 def _alive(pid) -> bool:
-    if not isinstance(pid, int):
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    return pid_alive(pid)
