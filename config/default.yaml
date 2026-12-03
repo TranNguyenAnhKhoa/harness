@@ -83,7 +83,7 @@ video:
     enabled: true
     min_speed: 0.90
     max_speed: 1.10
-    fallback: error
+    fallback: freeze
 
 scene_detection:
   threshold: 27.0

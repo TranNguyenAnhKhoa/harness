@@ -14,8 +14,10 @@ import json
 import mimetypes
 import os
 import re
+import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,16 +26,70 @@ from urllib.parse import parse_qs, unquote, urlparse
 from harness import ROOT
 from harness.config import READ_ENGINES, VOICES, WRITE_ENGINES
 from harness.monitor import collect, procs
+from harness.pipeline.agents import clean_env
 from harness.pipeline.job import SLUG, VIDEO_EXTENSIONS, Job
+from harness.utils import executable
 
 STATIC = Path(__file__).with_name("static")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 MAX_BODY = 8 * 1024 * 1024
 DEFAULT_PORT = 8790
 MODEL_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,80}$")
+_MODELS_LOCK = threading.Lock()
+_MODELS_CACHE: dict = {"at": 0.0, "agy": []}
+MODELS_TTL = 300.0
+STATIC_MODELS = {
+    "claude": [
+        {"id": "sonnet", "label": "Claude Sonnet"},
+        {"id": "opus", "label": "Claude Opus"},
+        {"id": "haiku", "label": "Claude Haiku"},
+    ],
+    "codex": [
+        {"id": "o4-mini", "label": "o4-mini"},
+        {"id": "o3", "label": "o3"},
+        {"id": "gpt-5", "label": "gpt-5"},
+    ],
+}
 mimetypes.add_type("video/x-matroska", ".mkv")
 mimetypes.add_type("text/markdown", ".md")
 mimetypes.add_type("application/x-ndjson", ".jsonl")
+
+
+def _parse_agy_models(stdout: str) -> list[dict[str, str]]:
+    models = []
+    for line in stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if parts and MODEL_RX.match(parts[0]):
+            models.append({"id": parts[0], "label": parts[1].strip() if len(parts) > 1 else parts[0]})
+    return models
+
+
+def _list_agy_models(force: bool = False) -> list[dict[str, str]]:
+    now = time.monotonic()
+    with _MODELS_LOCK:
+        cached = list(_MODELS_CACHE["agy"])
+        if not force and _MODELS_CACHE["at"] and now - _MODELS_CACHE["at"] < MODELS_TTL:
+            return cached
+    try:
+        binary = executable("agy")
+    except FileNotFoundError:
+        return []
+    try:
+        proc = subprocess.run([binary, "models"], capture_output=True, text=True, timeout=20,
+                              env=clean_env(), check=False)
+    except Exception:
+        return cached
+    models = _parse_agy_models(proc.stdout) if proc.returncode == 0 else []
+    if models:
+        with _MODELS_LOCK:
+            _MODELS_CACHE["at"] = time.monotonic()
+            _MODELS_CACHE["agy"] = models
+        return models
+    return cached
+
+
+def available_models(refresh: bool = False) -> dict[str, list[dict[str, str]]]:
+    return {"agy": _list_agy_models(force=refresh), **STATIC_MODELS}
 
 
 class HttpError(Exception):
@@ -145,6 +201,8 @@ def make_handler(allowed_hosts: set[str]):
                 if parts[1:] == ["doctor"]:
                     from harness.doctor import report
                     return self.send_json({"checks": [{"name": n, "ok": ok, "detail": d} for n, ok, d in report()]})
+                if parts[1:] == ["models"]:
+                    return self.send_json(available_models(refresh=query.get("refresh") == "1"))
                 if parts[1:] == ["browse"]:
                     return self.send_json(self.browse(query.get("dir")))
                 if len(parts) >= 3 and parts[1] == "jobs":
@@ -440,6 +498,7 @@ def main(host: str | None = None, port: int | None = None, open_browser: bool = 
         print(f"Không mở được {host}:{port}: {error}. Cổng đang bận? Đổi bằng --port hoặc HARNESS_PORT.", file=sys.stderr)
         return 2
     httpd.daemon_threads = True
+    threading.Thread(target=_list_agy_models, daemon=True).start()
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/"
     print(f"Review harness dashboard: {url}  (Ctrl+C để tắt)", flush=True)
     if open_browser:

@@ -107,6 +107,20 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(self.job.timeline.is_file())
         self.assertEqual(self.post("/api/jobs/demo-job/archive", {"confirm": "wrong"})[0], 400)
 
+    def test_models_endpoint_parses_agy_and_static_engines(self):
+        from harness.monitor import server as srv
+        fake = type("P", (), {"returncode": 0, "stdout": "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"})()
+        with srv._MODELS_LOCK:
+            srv._MODELS_CACHE.update({"at": 0.0, "agy": []})
+        with patch.object(srv, "executable", return_value="/usr/bin/agy"), \
+             patch.object(srv.subprocess, "run", return_value=fake):
+            status, _, body = self.request("GET", "/api/models?refresh=1")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["agy"], [{"id": "gemini-4-hydrogen-high", "label": "Gemini 4 Hydrogen (High)"}])
+        self.assertTrue(any(m["id"] == "sonnet" for m in data["claude"]))
+        self.assertTrue(any(m["id"] == "o4-mini" for m in data["codex"]))
+
 
 if __name__ == "__main__":
     unittest.main()

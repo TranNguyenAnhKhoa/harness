@@ -165,7 +165,7 @@ const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const STAGES = ["probe","read","write","measure","render","qc"];
 const STATUS_VI = {pending:"ch\u1edd ch\u1ea1y",running:"\u0111ang ch\u1ea1y",done:"xong",waiting:"ch\u1edd duy\u1ec7t",failed:"l\u1ed7i",stopped:"\u0111\u00e3 d\u1eebng",skipped:"b\u1ecf qua",idle:"t\u1ea1m d\u1eebng",stale:"c\u1ea7n ch\u1ea1y l\u1ea1i"};
-const S = {overview:null, job:null, detail:null, stage:"probe", tab:"detail", view:{x:30,y:80,k:1}, fitted:false, log:{run:null,offset:0,text:""}, logRun:null};
+const S = {overview:null, job:null, detail:null, models:null, stage:"probe", tab:"detail", view:{x:30,y:80,k:1}, fitted:false, log:{run:null,offset:0,text:""}, logRun:null, sideDirty:false, sideHtml:"", overviewHtml:"", nodesHtml:"", headHtml:""};
 
 // ---------- theme (light by default, dark only through the toggle) ----------
 function applyTheme(t){ if(t==="dark") document.documentElement.setAttribute("data-theme","dark"); else document.documentElement.removeAttribute("data-theme"); $("#theme").textContent = t==="dark" ? "S\u00e1ng" : "T\u1ed1i"; }
@@ -197,7 +197,7 @@ function usageText(m){ const u=m&&m.usage; if(!u||!u.calls) return ""; return (u
 function route(){
   const m = location.hash.match(/^#\/job\/([a-z0-9_-]+)(?:\/([a-z]+))?/);
   const job = m ? m[1] : null;
-  if(job !== S.job){ S.job = job; S.detail = null; S.fitted = false; S.log = {run:null,offset:0,text:""}; S.logRun = null; }
+  if(job !== S.job){ S.job = job; S.detail = null; S.fitted = false; S.log = {run:null,offset:0,text:""}; S.logRun = null; S.sideDirty = false; S.sideHtml = ""; S.nodesHtml = ""; S.headHtml = ""; }
   if(m && m[2] && STAGES.includes(m[2])) S.stage = m[2];
   $("#overview").hidden = !!job; $("#canvas").hidden = !job;
   refresh(true);
@@ -205,7 +205,7 @@ function route(){
 window.addEventListener("hashchange", route);
 $("#home").onclick = () => { location.hash = ""; };
 $("#jobsel").onchange = e => { location.hash = e.target.value ? "#/job/"+e.target.value : ""; };
-document.querySelectorAll("#stabs span").forEach(el => el.onclick = () => { S.tab = el.dataset.t; document.querySelectorAll("#stabs span").forEach(x => x.classList.toggle("on", x===el)); renderSide(); });
+document.querySelectorAll("#stabs span").forEach(el => el.onclick = () => { switchTab(el.dataset.t); });
 
 // ---------- polling ----------
 let busy = false;
@@ -217,7 +217,7 @@ async function refresh(force){
     if(S.job){ S.detail = await api("/api/jobs/"+encodeURIComponent(S.job)); renderJob(); }
     else renderOverview();
     if(S.tab==="log") await pollLog();
-    if(!S.job || S.tab!=="log") renderSide();
+    if(!S.job || S.tab!=="log") renderSide(force);
   } catch(e) { $("#gen").textContent = "m\u1ea5t k\u1ebft n\u1ed1i: "+e.message; }
   finally { busy = false; }
 }
@@ -235,14 +235,16 @@ function renderHeader(){
 
 function renderOverview(){
   const jobs = S.overview.jobs;
-  if(!jobs.length){ $("#overview").innerHTML = `<div class="empty"><p>Ch\u01b0a c\u00f3 job n\u00e0o.</p><p><button class="pri" onclick="newJob()">+ T\u1ea1o job \u0111\u1ea7u ti\u00ean</button></p><p class="small">Ho\u1eb7c d\u00f2ng l\u1ec7nh: <code>./run.sh new ten-job /duong/dan/phim.mp4</code></p></div>`; return; }
-  $("#overview").innerHTML = `<div class="cards">` + jobs.map(j => `
+  const html = !jobs.length
+    ? `<div class="empty"><p>Ch\u01b0a c\u00f3 job n\u00e0o.</p><p><button class="pri" onclick="newJob()">+ T\u1ea1o job \u0111\u1ea7u ti\u00ean</button></p><p class="small">Ho\u1eb7c d\u00f2ng l\u1ec7nh: <code>./run.sh new ten-job /duong/dan/phim.mp4</code></p></div>`
+    : `<div class="cards">` + jobs.map(j => `
     <div class="card" onclick="location.hash='#/job/${esc(j.job)}'">
       <h3><span class="t">${esc(j.title)}</span>${chip(j.status)}</h3>
       <div class="mut small">${esc(j.job)} \u00b7 ${esc(j.source_name||"")}${j.duration?" \u00b7 "+fmtS(j.duration):""}${j.source_exists===false?' \u00b7 <span style="color:var(--fail)">m\u1ea5t video ngu\u1ed3n</span>':""}</div>
       <div class="bar">${(j.stages||[]).map(s=>`<i class="${esc(stStatus(s))}" title="${esc(s.title)}: ${esc(STATUS_VI[stStatus(s)]||s.status)}"></i>`).join("")}</div>
-      <div class="mut small">${Math.round((j.progress||0)*100)}% \u00b7 ${esc(ago(j.updated))}${j.final?" \u00b7 c\u00f3 video cu\u1ed1i":""}</div>
+      <div class="mut small" style="display:flex;align-items:center;gap:8px;margin-top:2px"><span style="flex:1">${Math.round((j.progress||0)*100)}% \u00b7 ${esc(ago(j.updated))}${j.final?" \u00b7 c\u00f3 video cu\u1ed1i":""}</span><button class="danger" style="padding:1px 8px;font-size:11px" onclick="event.stopPropagation();deleteJob('${esc(j.job)}')" ${j.running?'disabled title="\u0110ang ch\u1ea1y, d\u1eebng tr\u01b0\u1edbc"':""}>Xo\u00e1</button></div>
     </div>`).join("") + `</div>`;
+  if(html !== S.overviewHtml){ $("#overview").innerHTML = html; S.overviewHtml = html; }
 }
 
 // ---------- pipeline canvas ----------
@@ -269,11 +271,12 @@ function nodeButtons(st){
 }
 function renderJob(){
   const d = S.detail;
-  $("#jobhead").innerHTML = `<b>${esc(d.title)}</b><span class="mut small">${esc(d.job)} \u00b7 ${esc(d.source_name||"")}${d.duration?" \u00b7 "+fmtS(d.duration):""}</span> ${chip(d.status)}${d.final?` <a class="small" href="${fileUrl("final_review.mp4")}" target="_blank" rel="noopener">video cu\u1ed1i</a>`:""}`;
+  const headHtml = `<b>${esc(d.title)}</b><span class="mut small">${esc(d.job)} \u00b7 ${esc(d.source_name||"")}${d.duration?" \u00b7 "+fmtS(d.duration):""}</span> ${chip(d.status)}${d.final?` <a class="small" href="${fileUrl("final_review.mp4")}" target="_blank" rel="noopener">video cu\u1ed1i</a>`:""}`;
+  if(headHtml !== S.headHtml){ $("#jobhead").innerHTML = headHtml; S.headHtml = headHtml; }
   $("#runall").hidden = d.running; $("#stopbtn").hidden = !d.running;
   const nodes = $("#nodes");
   const cols = columns();
-  nodes.innerHTML = d.stages.map((st, i) => {
+  const nodesHtml = d.stages.map((st, i) => {
     const status = stStatus(st);
     const msg = st.message && !["Xong"].includes(st.message) ? `<div class="msg${st.status==="failed"?" err":""}">${esc(st.message)}</div>` : "";
     return `<div class="node ${S.stage===st.id?"sel":""} ${st.status==="running"?"running":""}" data-id="${st.id}" style="left:${(i%cols)*(NODE_W+GAP)}px;top:${Math.floor(i/cols)*ROW_H}px">
@@ -281,8 +284,12 @@ function renderJob(){
       <div class="nb"><div class="row"><span class="l">Tr\u1ea1ng th\u00e1i</span><span class="v">${chip(status)}${st.seconds?' <span class="mut">'+fmtS(st.seconds)+"</span>":""}</span></div>${nodeRows(st)}${msg}</div>
       <div class="nf"><span class="cost">${esc(usageText(st.metrics))}</span>${nodeButtons(st)}</div></div>`;
   }).join("");
-  nodes.querySelectorAll(".node").forEach(el => el.onclick = () => { S.stage = el.dataset.id; history.replaceState(null,"","#/job/"+S.job+"/"+S.stage); if(S.tab!=="detail"){ S.tab="detail"; document.querySelectorAll("#stabs span").forEach(x=>x.classList.toggle("on",x.dataset.t==="detail")); } renderJob(); renderSide(); });
-  requestAnimationFrame(drawEdges);
+  if(nodesHtml !== S.nodesHtml){
+    nodes.innerHTML = nodesHtml;
+    S.nodesHtml = nodesHtml;
+    nodes.querySelectorAll(".node").forEach(el => el.onclick = () => { S.stage = el.dataset.id; S.sideDirty = false; S.sideHtml = ""; history.replaceState(null,"","#/job/"+S.job+"/"+S.stage); if(S.tab!=="detail"){ S.tab="detail"; document.querySelectorAll("#stabs span").forEach(x=>x.classList.toggle("on",x.dataset.t==="detail")); } renderJob(); renderSide(true); });
+    requestAnimationFrame(drawEdges);
+  }
   if(!S.fitted){ S.fitted = true; requestAnimationFrame(fit); }
 }
 function drawEdges(){
@@ -328,25 +335,56 @@ $("#fit").onclick = fit;
 applyView();
 
 // ---------- actions ----------
-async function act(path, body, ok){ try { const r = await api(`/api/jobs/${encodeURIComponent(S.job)}/${path}`, body); if(ok) toast(ok); await refresh(true); return r; } catch(e) { toast(e.message, true); } }
-function runFrom(stage){ act("run", {from:stage}, "\u0110\u00e3 b\u1eaft \u0111\u1ea7u ch\u1ea1y t\u1eeb "+stage).then(() => switchTab("log")); }
-function runOnly(stage, force){ act("run", {only:stage, force:!!force}, "\u0110\u00e3 b\u1eaft \u0111\u1ea7u "+stage).then(() => switchTab("log")); }
-$("#runall").onclick = () => act("run", {}, "\u0110\u00e3 b\u1eaft \u0111\u1ea7u ch\u1ea1y").then(() => switchTab("log"));
-$("#stopbtn").onclick = () => { if(confirm("D\u1eebng run \u0111ang ch\u1ea1y? B\u01b0\u1edbc hi\u1ec7n t\u1ea1i s\u1ebd \u0111\u01b0\u1ee3c \u0111\u00e1nh d\u1ea5u \u0111\u00e3 d\u1eebng.")) act("stop", {}, "\u0110\u00e3 g\u1eedi l\u1ec7nh d\u1eebng"); };
+async function act(path, body, ok, opts){
+  try {
+    const r = await api(`/api/jobs/${encodeURIComponent(S.job)}/${path}`, body);
+    if(!(opts && opts.keepDirty)){ S.sideDirty = false; S.sideHtml = ""; }
+    if(ok) toast(ok);
+    await refresh(true);
+    return r;
+  } catch(e) { toast(e.message, true); }
+}
+function runFrom(stage){ act("run", {from:stage}, "\u0110\u00e3 b\u1eaft \u0111\u1ea7u ch\u1ea1y t\u1eeb "+stage).then(r => { if(r) switchTab("log"); }); }
+function runOnly(stage, force){ act("run", {only:stage, force:!!force}, "\u0110\u00e3 b\u1eaft \u0111\u1ea7u "+stage).then(r => { if(r) switchTab("log"); }); }
+$("#runall").onclick = () => act("run", {}, "\u0110\u00e3 b\u1eaft \u0111\u1ea7u ch\u1ea1y").then(r => { if(r) switchTab("log"); });
+$("#stopbtn").onclick = () => { if(confirm("D\u1eebng run \u0111ang ch\u1ea1y? B\u01b0\u1edbc hi\u1ec7n t\u1ea1i s\u1ebd \u0111\u01b0\u1ee3c \u0111\u00e1nh d\u1ea5u \u0111\u00e3 d\u1eebng.")) act("stop", {}, "\u0110\u00e3 g\u1eedi l\u1ec7nh d\u1eebng", {keepDirty:true}); };
 function gate(stage, approved, cont){
   let note = "";
   if(!approved){ note = ($("#gatenote")||{}).value || ""; if(!note.trim()){ toast("Ghi l\u00fd do t\u1eeb ch\u1ed1i: agent s\u1ebd \u0111\u1ecdc l\u00fd do n\u00e0y khi l\u00e0m l\u1ea1i", true); return; } }
   act("gate", {stage, approved, note, continue:!!cont}, approved ? (cont?"\u0110\u00e3 duy\u1ec7t, ch\u1ea1y ti\u1ebfp":"\u0110\u00e3 duy\u1ec7t") : "\u0110\u00e3 t\u1eeb ch\u1ed1i");
 }
-function switchTab(t){ S.tab = t; document.querySelectorAll("#stabs span").forEach(x => x.classList.toggle("on", x.dataset.t===t)); S.log = {run:null,offset:0,text:""}; renderSide(); if(t==="log") pollLog(); }
+function switchTab(t){ S.tab = t; S.sideDirty = false; S.sideHtml = ""; document.querySelectorAll("#stabs span").forEach(x => x.classList.toggle("on", x.dataset.t===t)); S.log = {run:null,offset:0,text:""}; renderSide(true); if(t==="log") pollLog(); }
 
 // ---------- sidebar ----------
-function renderSide(){
+function sideEditing(){
+  const body = $("#sbody"), ae = document.activeElement;
+  return S.sideDirty || !!(ae && body.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName));
+}
+function markSideDirty(target){
+  S.sideDirty = true;
+  if(target && target.closest("#agent_box") && $("#save_agent_btn")) $("#save_agent_btn").classList.add("pri");
+  if(target && target.closest("#job_cfg_box") && $("#save_job_btn")) $("#save_job_btn").classList.add("pri");
+}
+$("#sbody").addEventListener("input", e => { if(S.job && (S.tab==="detail"||S.tab==="job") && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) markSideDirty(e.target); });
+$("#sbody").addEventListener("change", e => { if(S.job && (S.tab==="detail"||S.tab==="job") && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) markSideDirty(e.target); });
+function renderSide(force){
   const body = $("#sbody");
-  if(!S.job || !S.detail){ body.innerHTML = sideOverview(); return; }
-  if(S.tab==="detail") body.innerHTML = sideStage();
-  else if(S.tab==="job") body.innerHTML = sideJob();
-  else if(S.tab==="log") body.innerHTML = sideLog();
+  if(!S.job || !S.detail){
+    const html = sideOverview();
+    if(html !== S.sideHtml){ body.innerHTML = html; S.sideHtml = html; S.sideDirty = false; }
+    return;
+  }
+  if(S.tab==="log"){
+    const html = sideLog();
+    if(force || html !== S.sideHtml){ body.innerHTML = html; S.sideHtml = html; bindSide(); }
+    return;
+  }
+  if(!force && sideEditing()) return;
+  const html = S.tab==="detail" ? sideStage() : sideJob();
+  if(!force && html === S.sideHtml) return;
+  body.innerHTML = html;
+  S.sideHtml = html;
+  S.sideDirty = false;
   bindSide();
 }
 function sideOverview(){
@@ -429,12 +467,41 @@ function filesBlock(st){
   }
   return h;
 }
+function modelOptions(engine, cur){
+  const list = (S.models && S.models[engine]) || [];
+  const ids = new Set(list.map(m => m.id));
+  let h = `<option value="">(m\u1eb7c \u0111\u1ecbnh c\u1ee7a CLI)</option>`;
+  list.forEach(m => { h += `<option value="${esc(m.id)}">${esc(m.label)}${m.label!==m.id?" ("+esc(m.id)+")":""}</option>`; });
+  if(cur && !ids.has(cur)) h += `<option value="${esc(cur)}">${esc(cur)} (hi\u1ec7n t\u1ea1i)</option>`;
+  h += `<option value="__custom__">Nh\u1eadp tay...</option>`;
+  return h;
+}
+function syncModelSelect(keepCustom){
+  const engEl = $("#ag_engine"), sel = $("#ag_model_sel"), inp = $("#ag_model"), eff = $("#ag_effort"), ref = $("#ag_model_ref");
+  if(!engEl || !sel || !inp) return;
+  const engine = engEl.value, isManual = engine === "manual";
+  sel.disabled = isManual; inp.disabled = isManual; if(eff) eff.disabled = isManual;
+  if(ref) ref.hidden = engine !== "agy";
+  const cur = inp.value.trim();
+  const customMode = keepCustom && sel.value === "__custom__";
+  sel.innerHTML = modelOptions(engine, customMode ? "" : cur);
+  if(customMode){ sel.value = "__custom__"; inp.hidden = false; }
+  else { sel.value = cur; inp.hidden = true; }
+}
+async function loadModels(force){
+  try {
+    S.models = await api("/api/models" + (force ? "?refresh=1" : ""));
+    syncModelSelect(true);
+    if(force) toast("\u0110\u00e3 c\u1eadp nh\u1eadt danh s\u00e1ch model");
+  } catch(e) { if(force) toast("Kh\u00f4ng t\u1ea3i \u0111\u01b0\u1ee3c danh s\u00e1ch model: "+e.message, true); }
+}
 function agentForm(st){
   const a = st.id==="read" ? S.detail.settings.read : S.detail.settings.write;
   const opts = ["agy","claude","codex","manual"].map(e=>`<option ${a.engine===e?"selected":""}>${e}</option>`).join("");
   const eff = ["","low","medium","high","xhigh","max"].map(e=>`<option value="${e}" ${(a.effort||"")===e?"selected":""}>${e||"(m\u1eb7c \u0111\u1ecbnh)"}</option>`).join("");
-  return `<h4>Agent cho b\u01b0\u1edbc n\u00e0y</h4><div class="grid2"><label class="field"><span>Engine</span><select id="ag_engine">${opts}</select></label><label class="field"><span>Model</span><input type="text" id="ag_model" value="${esc(a.model||"")}" placeholder="(m\u1eb7c \u0111\u1ecbnh c\u1ee7a CLI)"></label><label class="field"><span>Effort</span><select id="ag_effort">${eff}</select></label></div>
-  <div class="small mut">agy xem \u0111\u01b0\u1ee3c video (proxy); claude/codex xem sheet \u1ea3nh + ph\u1ee5 \u0111\u1ec1. L\u01b0u v\u00e0o <code>jobs/${esc(S.job)}/config.yaml</code>.</div><div class="btns"><button onclick="saveAgent('${st.id}')">L\u01b0u agent</button></div>`;
+  return `<h4>Agent cho b\u01b0\u1edbc n\u00e0y</h4><div id="agent_box"><div class="grid2"><label class="field"><span>Engine</span><select id="ag_engine">${opts}</select></label><label class="field"><span>Effort</span><select id="ag_effort">${eff}</select></label></div>
+  <label class="field"><span>Model</span><div style="display:flex;gap:6px;align-items:center"><select id="ag_model_sel" style="flex:1"></select><button type="button" id="ag_model_ref" title="T\u1ea3i l\u1ea1i danh s\u00e1ch model">&#x21bb;</button></div><input type="text" id="ag_model" value="${esc(a.model||"")}" placeholder="Nh\u1eadp ID model (vd: gemini-4-hydrogen-high)" style="margin-top:6px" hidden></label>
+  <div class="small mut">agy xem \u0111\u01b0\u1ee3c video (proxy); claude/codex xem sheet \u1ea3nh + ph\u1ee5 \u0111\u1ec1. L\u01b0u v\u00e0o <code>jobs/${esc(S.job)}/config.yaml</code>.</div><div class="btns"><button id="save_agent_btn" onclick="saveAgent('${st.id}')">L\u01b0u agent</button></div></div>`;
 }
 function saveAgent(stage){ const b = {}; b[stage] = {engine:$("#ag_engine").value, model:$("#ag_model").value.trim(), effort:$("#ag_effort").value}; act("config", b, "\u0110\u00e3 l\u01b0u agent"); }
 function sideJob(){
@@ -442,15 +509,15 @@ function sideJob(){
   let h = `<h3>${esc(d.title)} ${chip(d.status)}</h3>`;
   h += kv([["Job", `<code>${esc(d.job)}</code>`],["Video ngu\u1ed3n", `<code>${esc(src.path)}</code>${d.source_exists===false?' <b style="color:var(--fail)">kh\u00f4ng th\u1ea5y file</b>':""}`],["Dung l\u01b0\u1ee3ng", fmtB(src.size)],["T\u1ea1o l\u00fac", esc((d.manifest.created||"").replace("T"," ").slice(0,19))],["Th\u1eddi l\u01b0\u1ee3ng", d.duration?fmtS(d.duration):""]]);
   if(d.final) h += `<h4>Video cu\u1ed1i</h4><video controls preload="metadata" src="${fileUrl("final_review.mp4")}"></video>`;
-  h += `<h4>C\u00e0i \u0111\u1eb7t job</h4><div class="grid2">
+  h += `<h4>C\u00e0i \u0111\u1eb7t job</h4><div id="job_cfg_box"><div class="grid2">
     <label class="field"><span>Gi\u1ecdng \u0111\u1ecdc</span><select id="cf_voice">${voiceOptions(s.voice)}</select></label>
     <label class="field"><span>V\u00f2ng t\u1ef1 s\u1eeda sau MEASURE</span><input type="number" id="cf_rev" min="0" max="5" value="${s.revise_rounds}"></label>
     <label class="field"><span>Watermark</span><input type="text" id="cf_wm" value="${esc(s.watermark)}"></label>
     <label class="field"><span>\u00c2m n\u1ec1n g\u1ed1c (0-1)</span><input type="number" id="cf_bg" min="0" max="1" step="0.01" value="${s.background_volume}"></label></div>
     <label class="small"><input type="checkbox" id="cf_gread" ${s.gates.includes("read")?"checked":""}> Duy\u1ec7t sau READ</label> &nbsp; <label class="small"><input type="checkbox" id="cf_gwrite" ${s.gates.includes("write")?"checked":""}> Duy\u1ec7t sau WRITE</label> &nbsp; <label class="small"><input type="checkbox" id="cf_sub" ${s.subtitles?"checked":""}> Ph\u1ee5 \u0111\u1ec1 l\u1eddi \u0111\u1ecdc</label>
-    <div class="btns"><button onclick="saveJob()">L\u01b0u c\u00e0i \u0111\u1eb7t</button></div>`;
+    <div class="btns"><button id="save_job_btn" onclick="saveJob()">L\u01b0u c\u00e0i \u0111\u1eb7t</button></div></div>`;
   h += `<h4>L\u1ecbch s\u1eed</h4><table class="kv">${(d.events||[]).slice(0,40).map(e=>`<tr><td>${esc((e.at||"").slice(5,16).replace("T"," "))}</td><td>${esc(e.kind)} ${esc(e.stage||"")} ${esc(e.status||"")} ${e.approved===true?"duy\u1ec7t":e.approved===false?"t\u1eeb ch\u1ed1i":""} ${esc(e.note||e.message||"")}</td></tr>`).join("")}</table>`;
-  h += `<h4>L\u01b0u tr\u1eef job</h4><div class="small mut">Chuy\u1ec3n th\u01b0 m\u1ee5c job v\u00e0o <code>jobs/.trash/</code> (kh\u00f4i ph\u1ee5c \u0111\u01b0\u1ee3c). G\u00f5 t\u00ean job \u0111\u1ec3 x\u00e1c nh\u1eadn.</div><div class="btns"><input type="text" id="arch" placeholder="${esc(d.job)}"><button class="danger" onclick="archiveJob()">L\u01b0u tr\u1eef</button></div>`;
+  h += `<h4>Xo\u00e1 job</h4><div class="small mut">Chuy\u1ec3n th\u01b0 m\u1ee5c job v\u00e0o <code>jobs/.trash/</code> (kh\u00f4i ph\u1ee5c \u0111\u01b0\u1ee3c).</div><div class="btns"><button class="danger" onclick="deleteJob('${esc(d.job)}')" ${d.running?'disabled title="\u0110ang ch\u1ea1y, d\u1eebng tr\u01b0\u1edbc"':""}>Xo\u00e1 job</button></div>`;
   return h;
 }
 function voiceOptions(cur){ const v = (S.overview && S.overview.voices) || {baotrang:"B\u1ea3o Trang"}; return Object.entries(v).map(([id,name])=>`<option value="${esc(id)}" ${cur===id?"selected":""}>${esc(name)}</option>`).join(""); }
@@ -458,7 +525,17 @@ function saveJob(){
   const gates = []; if($("#cf_gread").checked) gates.push("read"); if($("#cf_gwrite").checked) gates.push("write");
   act("config", {voice:$("#cf_voice").value, revise_rounds:Number($("#cf_rev").value), watermark:$("#cf_wm").value, background_volume:Number($("#cf_bg").value), subtitles:$("#cf_sub").checked, gates}, "\u0110\u00e3 l\u01b0u c\u00e0i \u0111\u1eb7t");
 }
-async function archiveJob(){ const r = await act("archive", {confirm:$("#arch").value.trim()}); if(r){ toast("\u0110\u00e3 l\u01b0u tr\u1eef v\u00e0o "+r.archived); location.hash = ""; } }
+async function deleteJob(slug){
+  const item = S.detail && S.detail.job === slug ? S.detail : (S.overview && S.overview.jobs || []).find(j => j.job === slug);
+  const label = item && item.title && item.title !== slug ? `${item.title} (${slug})` : slug;
+  if(!confirm(`Xo\u00e1 job "${label}"?\nTh\u01b0 m\u1ee5c job s\u1ebd chuy\u1ec3n v\u00e0o jobs/.trash/ (kh\u00f4i ph\u1ee5c \u0111\u01b0\u1ee3c).`)) return;
+  try {
+    const r = await api(`/api/jobs/${encodeURIComponent(slug)}/archive`, {confirm: slug});
+    toast("\u0110\u00e3 xo\u00e1 job (chuy\u1ec3n v\u00e0o "+r.archived+")");
+    if(S.job === slug){ S.sideDirty = false; S.sideHtml = ""; location.hash = ""; }
+    else await refresh(true);
+  } catch(e) { toast(e.message, true); }
+}
 function sideLog(){
   const d = S.detail, runs = d.runs || [];
   const cur = S.logRun || (d.run && d.run.id) || (runs[0] && runs[0].id) || "";
@@ -482,6 +559,16 @@ async function pollLog(){
 function bindSide(){
   document.querySelectorAll("#sbody [data-open]").forEach(el => el.onclick = () => openFile(el.dataset.open, el.dataset.kind));
   const rs = $("#runsel"); if(rs) rs.onchange = () => { S.logRun = rs.value; S.log = {run:null,offset:0,text:""}; pollLog(); };
+  const engEl = $("#ag_engine"), sel = $("#ag_model_sel"), inp = $("#ag_model"), ref = $("#ag_model_ref");
+  if(engEl && sel && inp){
+    syncModelSelect(false);
+    engEl.onchange = () => { inp.value = ""; sel.value = ""; syncModelSelect(false); };
+    sel.onchange = () => {
+      if(sel.value === "__custom__"){ inp.hidden = false; inp.focus(); }
+      else { inp.value = sel.value; inp.hidden = true; }
+    };
+    if(ref) ref.onclick = () => loadModels(true);
+  }
 }
 
 // ---------- modal ----------
@@ -529,6 +616,7 @@ $("#sysbtn").onclick = async () => {
   try { const r = await api("/api/doctor"); $("#mbody").innerHTML = `<table class="kv">${r.checks.map(c=>`<tr><td>${c.ok?'<b style="color:var(--done)">OK</b>':'<b style="color:var(--fail)">THI\u1ebeU</b>'} ${esc(c.name)}</td><td class="mono">${esc(c.detail)}</td></tr>`).join("")}</table><p class="small mut">Thi\u1ebfu g\u00ec th\u00ec ch\u1ea1y <code>./setup.sh</code> tr\u00ean m\u00e1y n\u00e0y.</p>`; }
   catch(e) { $("#mbody").innerHTML = `<div class="box err">${esc(e.message)}</div>`; }
 };
+loadModels(false);
 route();
 </script>
 </body>
